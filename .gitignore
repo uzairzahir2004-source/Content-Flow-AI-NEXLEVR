@@ -1,4 +1,7 @@
 .env
 __pycache__/
 .venv/
+*.db
 outputs/tool_logs.jsonl
+outputs/*.md
+outputs/*.docx
