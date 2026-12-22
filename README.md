@@ -14,6 +14,9 @@ DuckDuckGo for free web research. No paid AI API key is required.
 - Markdown and Word outputs
 - Streamlit dashboard
 - Timestamped JSONL activity log
+- Saved-run history in SQLite
+- Deterministic URL and claim-grounding screens
+- Markdown and Word downloads
 
 ## Requirements
 
@@ -69,6 +72,24 @@ The `outputs` folder contains:
 - `tool_logs.jsonl`
 
 SQLite data is stored in `contentflow.db`.
+
+## Saved run history
+
+Completed runs are stored in SQLite and can be browsed from the Streamlit
+sidebar. The dashboard provides Markdown and Word downloads for a new run and
+saved Plan, Research, Draft, Review, and unsupported-claim views for prior runs.
+
+## Testing
+
+Run the automated test suite from the project directory:
+
+```powershell
+python -m unittest -v
+python -m compileall -q .
+```
+
+The test suite covers Ollama request/response behavior, source URL sanitization,
+deterministic claim screening, and SQLite run-history schema/storage.
 
 ## Architecture
 
