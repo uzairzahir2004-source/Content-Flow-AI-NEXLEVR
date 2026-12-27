@@ -1,7 +1,6 @@
-.env
+﻿.venv/
 __pycache__/
-.venv/
-*.db
-outputs/tool_logs.jsonl
-outputs/*.md
-outputs/*.docx
+*.pyc
+.env
+.DS_Store
+.vscode/
