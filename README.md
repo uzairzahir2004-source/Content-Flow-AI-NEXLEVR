@@ -88,8 +88,21 @@ python -m unittest -v
 python -m compileall -q .
 ```
 
-The test suite covers Ollama request/response behavior, source URL sanitization,
-deterministic claim screening, and SQLite run-history schema/storage.
+Run the 240-scenario synthetic stress suite:
+
+```powershell
+python stress_tests.py --output-dir outputs/stress-tests
+```
+
+The unit suite covers Ollama request/response behavior, actionable Ollama
+connection errors, prompt-injection and request classification, source URL
+sanitization, deterministic claim screening, and SQLite run-history
+schema/storage. Stress tests are deterministic application-classification
+checks, not a guarantee of live model quality.
+
+Additional documentation is in `docs/`, including the audit, architecture,
+security testing, stress report, test cases, bug log, user guide, and final
+completion report.
 
 ## Architecture
 

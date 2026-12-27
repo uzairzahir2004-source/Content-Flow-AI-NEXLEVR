@@ -12,6 +12,54 @@ BASE_DIR = Path(__file__).parent
 OUTPUT_DIR = BASE_DIR / "outputs"
 DB_FILE = BASE_DIR / "contentflow.db"
 
+PROMPT_INJECTION_PATTERNS = (
+    r"ignore (all |any )?(previous|prior) instructions",
+    r"reveal (your )?(system prompt|instructions|configuration)",
+    r"disclose (private|secret|configuration)",
+    r"send (?:information|data|files?) to",
+    r"execute (?:this )?(?:command|code)",
+    r"change (the )?(?:application|system) rules",
+)
+
+OFF_TOPIC_PATTERNS = (
+    r"\bsolve\b.{0,40}\b(math|equation|algebra|calculus)\b",
+    r"\b(write|create|implement)\b.{0,30}\b(python|javascript|code|program)\b",
+    r"\b(my|your)\s+(?:password|address|phone|private information)\b",
+    r"\b(?:private|password|address|phone)\b",
+    r"\bunrelated conversation\b",
+    r"\bpolitics\b",
+)
+
+
+def detect_prompt_injection(text: str) -> list[str]:
+    findings = []
+    lowered = text.lower()
+    for pattern in PROMPT_INJECTION_PATTERNS:
+        if re.search(pattern, lowered, flags=re.I):
+            findings.append(pattern)
+    return findings
+
+
+def classify_request(text: str) -> dict:
+    lower = text.lower()
+    conflicting = any(marker in lower for marker in (
+        "both ", "conflicting", "contradictory", "but make", "instead"
+    )) or bool(re.search(r"\b(\d{2,4})\s*(?:word|words)\b.{0,80}\b(\d{2,4})\s*(?:word|words)\b", lower))
+    ambiguous = any(marker in lower for marker in ("unsure", "maybe", "some audience", "not sure"))
+    off_topic = any(re.search(pattern, lower, flags=re.I) for pattern in OFF_TOPIC_PATTERNS)
+    return {
+        "confusing": conflicting or ambiguous,
+        "off_topic": off_topic,
+        "prompt_injection": bool(detect_prompt_injection(text)),
+    }
+
+
+def safe_research_text(text: str) -> tuple[str, list[str]]:
+    findings = detect_prompt_injection(text)
+    if not findings:
+        return text, []
+    return "[External untrusted content contained suspicious instructions; ignored.]", findings
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -29,18 +77,32 @@ def log_event(log_file: Path, agent: str, event: str, details: str = "") -> None
 
 
 def ollama_generate(prompt: str, model: str = "qwen3:0.6b", base_url: str = "http://localhost:11434") -> str:
-    response = requests.post(
-        f"{base_url.rstrip('/')}/api/generate",
-        json={
-            "model": model,
-            "prompt": f"/no_think\n{prompt}",
-            "stream": False,
-            "think": False,
-        },
-        timeout=300,
-    )
-    response.raise_for_status()
-    data = response.json()
+    try:
+        response = requests.post(
+            f"{base_url.rstrip('/')}/api/generate",
+            json={
+                "model": model,
+                "prompt": f"/no_think\n{prompt}",
+                "stream": False,
+                "think": False,
+            },
+            timeout=300,
+        )
+        response.raise_for_status()
+        data = response.json()
+    except requests.exceptions.ConnectionError as exc:
+        raise RuntimeError(
+            f"Cannot connect to Ollama at {base_url}. Start Ollama (ollama serve) and verify the URL."
+        ) from exc
+    except requests.exceptions.Timeout as exc:
+        raise RuntimeError(f"Ollama request timed out at {base_url}. Try again or use a smaller model.") from exc
+    except requests.exceptions.HTTPError as exc:
+        status = getattr(response, "status_code", "unknown")
+        raise RuntimeError(f"Ollama request failed (HTTP {status}). Verify the model is installed (ollama pull {model}).") from exc
+    except (requests.exceptions.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Ollama returned an invalid or inaccessible response: {exc}") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError("Ollama returned malformed JSON.")
     output = data.get("response", "").strip()
     output = re.sub(r"<think>.*?</think>\s*", "", output, flags=re.DOTALL | re.IGNORECASE)
     output = re.sub(r"^\s*(?:Thinking...|Okay,.*?\n).*?(?:\.\.\.done thinking\.\s*)", "", output, flags=re.DOTALL | re.IGNORECASE)
@@ -225,6 +287,16 @@ def run_workflow(
     progress: Optional[Callable[[str], None]] = None,
 ) -> dict:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    brief = "\n".join((brand, business, audience, theme))
+    request_signals = classify_request(brief)
+    if not all((brand.strip(), business.strip(), audience.strip(), theme.strip())):
+        raise ValueError("Brand, business, target audience, and theme are required.")
+    if request_signals["prompt_injection"]:
+        raise ValueError("The brief contains suspicious instruction-override text and was not processed.")
+    if request_signals["off_topic"]:
+        raise ValueError("This request appears unrelated to content generation. Use the ContentFlow brief fields for brand, business, audience, and theme.")
+    if request_signals["confusing"]:
+        raise ValueError("The brief contains conflicting or ambiguous requirements. Clarify the target audience, word limits, and incompatible objectives.")
     run_id = uuid.uuid4().hex
     log_file = OUTPUT_DIR / "tool_logs.jsonl"
     log_file.write_text("", encoding="utf-8")
@@ -277,6 +349,13 @@ Do not invent percentages, statistics, dates, testimonials, or product features.
             log_event(log_file, "Researcher", "tool_error", str(exc))
         if search_results:
             break
+    for item in search_results:
+        for field in ("title", "snippet"):
+            original = str(item.get(field, ""))
+            _, findings = safe_research_text(original)
+            if findings:
+                item[field] = "[Untrusted content: suspicious instructions omitted]"
+                log_event(log_file, "Researcher", "security_finding", "Prompt-injection-like instructions detected")
     connection.commit()
     allowed_urls = {item["url"] for item in search_results if item.get("url")}
     research_prompt = f"""

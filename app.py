@@ -4,6 +4,7 @@ from pathlib import Path
 import streamlit as st
 
 from contentflow import DB_FILE, list_runs, run_workflow
+from stress_tests import run as run_stress_tests
 
 
 st.set_page_config(page_title="ContentFlow AI", page_icon="✦", layout="wide")
@@ -105,3 +106,15 @@ if selected_run_id:
         for tab, content in zip(history_tabs, history_content):
             with tab:
                 st.markdown(content)
+
+st.divider()
+st.subheader("Stress Testing")
+st.caption("Run 240 reproducible synthetic application-classification scenarios.")
+if st.button("Run synthetic stress tests"):
+    report = run_stress_tests()
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Scenarios", report["total"])
+    col2.metric("Passed", report["passed"])
+    col3.metric("Pass percentage", f"{report['pass_percentage']}%")
+    for category, values in report["by_category"].items():
+        st.write(f"{category}: {values['passed']}/{values['total']} passed")
